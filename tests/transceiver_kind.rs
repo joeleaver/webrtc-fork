@@ -38,7 +38,7 @@ async fn build() -> impl PeerConnection {
 fn a_transceiver_made_by_a_remote_offer_knows_its_kind() {
     block_on(async {
         let (a, b) = (build().await, build().await);
-        // Video first, so a kind that defaulted to video would not pass for the audio one.
+        // A video and an audio section: a kind stuck on one default cannot pass for both.
         for kind in [RtpCodecKind::Video, RtpCodecKind::Audio] {
             a.add_transceiver_from_kind(
                 kind,
@@ -59,6 +59,8 @@ fn a_transceiver_made_by_a_remote_offer_knows_its_kind() {
 
         let made = b.get_transceivers().await;
         assert_eq!(made.len(), 2, "the offer made two transceivers");
+        // By mid: `get_transceivers` has no set order, and the offer's sections are in the
+        // order the offerer made them (mid 0 video, mid 1 audio).
         let mut kinds = Vec::new();
         for t in &made {
             assert!(
@@ -66,9 +68,17 @@ fn a_transceiver_made_by_a_remote_offer_knows_its_kind() {
                     && t.receiver().await.expect("receiver").is_none(),
                 "nothing else on it can tell the kind"
             );
-            kinds.push(t.kind().await.expect("kind"));
+            let mid = t.mid().await.expect("mid").expect("a mid from the offer");
+            kinds.push((mid, t.kind().await.expect("kind")));
         }
-        assert_eq!(kinds, [RtpCodecKind::Video, RtpCodecKind::Audio]);
+        kinds.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!(
+            kinds,
+            [
+                ("0".to_owned(), RtpCodecKind::Video),
+                ("1".to_owned(), RtpCodecKind::Audio)
+            ]
+        );
         a.close().await.expect("close a");
         b.close().await.expect("close b");
     });
