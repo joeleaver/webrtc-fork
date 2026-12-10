@@ -173,6 +173,12 @@ pub trait RtpTransceiver: crate::sealed::Sealed + Send + Sync + 'static {
     fn id(&self) -> RTCRtpTransceiverId;
     /// Returns the media ID (MID) assigned to this transceiver.
     async fn mid(&self) -> Result<Option<String>>;
+    /// Returns the media kind (audio or video) this transceiver was made for.
+    ///
+    /// Known from the moment the transceiver exists, unlike its receiver's track (there only
+    /// once media arrives) or its sender's track (none until one is added): a transceiver a
+    /// remote offer made, that has sent and received nothing yet, has neither.
+    async fn kind(&self) -> Result<RtpCodecKind>;
     /// Returns the sender associated with this transceiver, if any.
     async fn sender(&self) -> Result<Option<Arc<dyn RtpSender>>>;
     /// Returns the receiver associated with this transceiver, if any.
@@ -314,6 +320,16 @@ impl RtpTransceiver for RtpTransceiverImpl {
             .ok_or(Error::ErrRTPTransceiverNotExisted)?
             .mid()
             .clone())
+    }
+
+    async fn kind(&self) -> Result<RtpCodecKind> {
+        let pc = self.peer_connection()?;
+        let mut peer_connection = pc.core.lock().await;
+
+        Ok(peer_connection
+            .rtp_transceiver(self.id)
+            .ok_or(Error::ErrRTPTransceiverNotExisted)?
+            .kind())
     }
 
     async fn sender(&self) -> Result<Option<Arc<dyn RtpSender>>> {
