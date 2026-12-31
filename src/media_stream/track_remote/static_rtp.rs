@@ -34,6 +34,21 @@ impl TrackRemoteStaticRTP {
             evt_rx: Mutex::new(evt_rx),
         }
     }
+
+    /// Replaces the track's codings. One whose codec is not known again yet, after a
+    /// renegotiation, keeps the codec it had.
+    pub(crate) async fn set_codings(&self, mut codings: Vec<RTCRtpEncodingParameters>) {
+        let mut track = self.track.lock().await;
+        for coding in &mut codings {
+            if coding.codec.mime_type.is_empty()
+                && let Some(ssrc) = coding.rtp_coding_parameters.ssrc
+                && let Some(codec) = track.codec(ssrc)
+            {
+                coding.codec = codec.clone();
+            }
+        }
+        track.set_codings(codings);
+    }
 }
 
 #[async_trait::async_trait]
