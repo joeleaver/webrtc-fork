@@ -1429,18 +1429,19 @@ where
                             .track_remote_events_tx
                             .lock()
                             .await
-                            .contains_key(track_id);
+                            .get(track_id)
+                            .is_some_and(|(_, open)| open.receiver_id() == init.receiver_id);
 
                         if !already_open {
+                            self.inner.end_replaced_tracks(init.receiver_id).await;
                             let (evt_tx, evt_rx) =
                                 channel(DRIVER_TO_TRACK_REMOTE_EVENT_CHANNEL_CAPACITY);
-                            let track_remote: Arc<dyn TrackRemote> =
-                                Arc::new(TrackRemoteStaticRTP::new(
-                                    track,
-                                    init.receiver_id,
-                                    self.inner.driver_event_tx.clone(),
-                                    evt_rx,
-                                ));
+                            let track_remote = Arc::new(TrackRemoteStaticRTP::new(
+                                track,
+                                init.receiver_id,
+                                self.inner.driver_event_tx.clone(),
+                                evt_rx,
+                            ));
 
                             {
                                 let mut rtp_transceivers = self.inner.rtp_transceivers.lock().await;
@@ -1454,7 +1455,7 @@ where
                                     Arc::new(RtpReceiverImpl::new(
                                         id.into(),
                                         Arc::clone(&self.inner),
-                                        Arc::clone(&track_remote),
+                                        Arc::clone(&track_remote) as Arc<dyn TrackRemote>,
                                     ));
                                 rtp_transceiver.set_receiver(Some(receiver)).await;
                             }
@@ -1494,10 +1495,9 @@ where
                     // time rather than arrival.
                     let (track_id, event_name, result) = match evt {
                         RTCTrackEvent::OnOpen(init) => {
-                            Self::populate_track_remote_codings(
+                            Self::copy_track_remote_codings(
                                 self.inner.clone(),
                                 init.receiver_id,
-                                init.ssrc,
                                 &track_remote,
                             )
                             .await;
@@ -1767,11 +1767,12 @@ where
         false
     }
 
-    async fn populate_track_remote_codings(
+    /// Gives a remote track the streams its receiver has now: a new one, and none that the
+    /// receiver has let go.
+    async fn copy_track_remote_codings(
         inner: Arc<PeerConnectionRef>,
         receiver_id: RTCRtpReceiverId,
-        ssrc: u32,
-        track_remote: &Arc<dyn TrackRemote>,
+        track_remote: &TrackRemoteStaticRTP,
     ) {
         let codings = {
             let mut core = inner.core.lock().await;
@@ -1780,28 +1781,13 @@ where
                     .track()
                     .codings()
                     .iter()
-                    .filter(|coding| {
-                        coding
-                            .rtp_coding_parameters
-                            .ssrc
-                            .is_some_and(|coding_ssrc| coding_ssrc == ssrc)
-                    })
+                    .filter(|coding| coding.rtp_coding_parameters.ssrc.is_some())
                     .cloned()
-                    .collect::<Vec<_>>()
+                    .collect()
             })
         };
-
-        let Some(codings) = codings else {
-            return;
-        };
-        let mut existing_ssrcs = track_remote.ssrcs().await;
-        for coding in codings {
-            if let Some(coding_ssrc) = coding.rtp_coding_parameters.ssrc
-                && !existing_ssrcs.contains(&coding_ssrc)
-            {
-                track_remote.add_coding(coding).await;
-                existing_ssrcs.push(coding_ssrc);
-            }
+        if let Some(codings) = codings {
+            track_remote.set_codings(codings).await;
         }
     }
 
