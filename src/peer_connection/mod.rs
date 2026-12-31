@@ -76,7 +76,7 @@ use rtc::ice::mdns::MulticastDnsMode;
 use rtc::peer_connection::RTCPeerConnectionBuilder;
 use rtc::peer_connection::configuration::{RTCAnswerOptions, RTCOfferOptions};
 use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
-use rtc::rtp_transceiver::{RTCRtpTransceiverId, RTCRtpTransceiverInit};
+use rtc::rtp_transceiver::{RTCRtpReceiverId, RTCRtpTransceiverId, RTCRtpTransceiverInit};
 use rtc::sansio::Protocol;
 use rtc::shared::error::{Error, Result};
 pub use rtc::statistics::StatsSelector;
@@ -928,6 +928,27 @@ impl PeerConnectionRef {
         self.data_channel_events_tx.lock().await.clear();
         self.track_remote_events_tx.lock().await.clear();
         self.track_local_events_tx.lock().await.clear();
+    }
+
+    /// Drops the entries of the tracks that `receiver`'s track, which is about to open, replaces,
+    /// and those of receivers that are stopped or gone, so that there is at most one for each
+    /// receiver. Their [`TrackRemote`](crate::media_stream::track_remote::TrackRemote)s end once
+    /// what is queued has been read.
+    pub(crate) async fn end_replaced_tracks(&self, receiver: RTCRtpReceiverId) {
+        let receiving: HashSet<RTCRtpReceiverId> = {
+            let mut core = self.core.lock().await;
+            let ids: Vec<_> = core.get_transceivers().collect();
+            ids.into_iter()
+                .filter(|id| core.rtp_transceiver(*id).is_some_and(|t| !t.stopped()))
+                .map(Into::into)
+                .collect()
+        };
+        self.track_remote_events_tx
+            .lock()
+            .await
+            .retain(|_, (_, track)| {
+                track.receiver_id() != receiver && receiving.contains(&track.receiver_id())
+            });
     }
 
     /// Marks that the next gathering pass must rebind the UDP sockets.

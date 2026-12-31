@@ -35,6 +35,10 @@ impl TrackRemoteStaticRTP {
         }
     }
 
+    pub(crate) fn receiver_id(&self) -> RTCRtpReceiverId {
+        self.receiver_id
+    }
+
     /// Replaces the track's codings. One whose codec is not known again yet, after a
     /// renegotiation, keeps the codec it had.
     pub(crate) async fn set_codings(&self, mut codings: Vec<RTCRtpEncodingParameters>) {

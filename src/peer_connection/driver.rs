@@ -1429,9 +1429,11 @@ where
                             .track_remote_events_tx
                             .lock()
                             .await
-                            .contains_key(track_id);
+                            .get(track_id)
+                            .is_some_and(|(_, open)| open.receiver_id() == init.receiver_id);
 
                         if !already_open {
+                            self.inner.end_replaced_tracks(init.receiver_id).await;
                             let (evt_tx, evt_rx) =
                                 channel(DRIVER_TO_TRACK_REMOTE_EVENT_CHANNEL_CAPACITY);
                             let track_remote = Arc::new(TrackRemoteStaticRTP::new(
